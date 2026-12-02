@@ -919,14 +919,29 @@ async function packExport(key, btn, box) {
     const name = `${objName}_capture_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.zip`;
     const zip = await makeZip(files, (i, n) => { btn.textContent = `Packing ${i} / ${n}`; });
     if (EXP) URL.revokeObjectURL(EXP.url);
-    EXP = { file: new File([zip], name, { type: "application/zip" }), url: URL.createObjectURL(zip), name };
+    EXP = { file: new File([zip], name, { type: "application/zip" }), url: URL.createObjectURL(zip), name, imgs: ph.map(p => new File([p.blob], p.name, { type: "image/jpeg" })), next: 0 };
     box.innerHTML = `<p class="small">Ready: ${ph.length} photos, ${(zip.size / 1048576).toFixed(0)} MB</p>
       <div class="row"><button class="pri" data-share>Share zip</button><a href="${EXP.url}" download="${name}"><button style="width:100%">Download zip</button></a></div>
-      <p class="small dim">Share → Save to Files (or Drive, email). Download goes to Files → Downloads.</p>`;
+      <button class="ok" data-photos style="width:100%;margin-top:6px">Save to Photos (${Math.min(PHOTO_BATCH, ph.length)} of ${ph.length})</button>
+      <p class="small dim">Save to Photos puts them in your camera roll, so a USB cable or iCloud Photos gets them to the PC. Share → Save to Files keeps the zip with the aiming data.</p>`;
     box.querySelector("[data-share]").onclick = shareExport;
+    box.querySelector("[data-photos]").onclick = e => savePhotos(e.currentTarget);
     box.style.display = "";
   } catch (e) { toast("Packing failed: " + (e.message || e.name)); }
   finally { btn.disabled = false; btn.textContent = label; }
+}
+// Camera roll: iOS shows "Save N Images" for a share of image files. Big sets go in batches, one tap each.
+const PHOTO_BATCH = 40;
+function savePhotos(btn) {
+  if (!EXP) return;
+  const part = EXP.imgs.slice(EXP.next, EXP.next + PHOTO_BATCH);
+  if (!part.length) return toast("All photos already saved");
+  if (!(navigator.canShare && navigator.canShare({ files: part }))) return toast("This browser can't save images this way: use Share zip");
+  navigator.share({ files: part }).then(() => {
+    EXP.next += part.length;
+    const left = EXP.imgs.length - EXP.next;
+    btn.textContent = left ? `Save next ${Math.min(PHOTO_BATCH, left)} to Photos (${EXP.next} of ${EXP.imgs.length} done)` : `All ${EXP.imgs.length} saved to Photos`;
+  }).catch(e => { if (e.name !== "AbortError") toast("Save failed (" + e.name + ")"); });
 }
 function shareExport() {
   if (!EXP) return;
