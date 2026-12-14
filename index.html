@@ -83,6 +83,7 @@ label.chk{display:flex;align-items:center;gap:8px}
       <label>Length (muzzle to back), in<br><input id="g-l" type="number" inputmode="decimal" value="8" style="width:100%;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0e1114;color:var(--text)"></label>
       <label>Height (sights to grip bottom), in<br><input id="g-h" type="number" inputmode="decimal" value="5.5" style="width:100%;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0e1114;color:var(--text)"></label>
     </div>
+    <label class="chk small" style="margin-bottom:8px"><input type="checkbox" id="g-anim"> Animation parts: action open, then closed, then the bolt / slide / cylinder on its own (about 90 shots more)</label>
     <button class="pri" id="b-gun" style="width:100%">Make gun plan</button>
   </div>
   <div class="card" id="c-resume" style="display:none">
@@ -330,25 +331,35 @@ const GUN_TIPS = [
   "Keep the light the same for the whole set, and keep the gun filling most of the frame. (In the Camera app: press and hold on the gun for AE/AF Lock.)",
   "Don't touch or nudge it between shots. Flip only once: roll it over along its length so the muzzle still points the same way, and keep the paper still.",
 ];
-function gunPlan(name, type, L, Hg) {
+// One loop around an outline (ellipse with half-length A and half-width B, centred at cx), evenly spaced along it,
+// starting behind (where you calibrate). Camera D from the outline, elev degrees above the table.
+const ANIM = {
+  pistol:   { open: "slide locked back", close: "release the slide", strip: "field-strip it and take the slide off (barrel and spring out of it if they come free)", part: { name: "slide", L: "slide", W: 1.2, T: 1.0 } },
+  revolver: { open: "cylinder swung out", close: "swing the cylinder shut", strip: "remove the cylinder if it comes out easily (usually one screw or the crane); if not, skip this group", part: { name: "cylinder", L: 0.85, W: 1.6, T: 1.6 } },
+  rifle:    { open: "bolt locked back (if it won't lock, hold it back with a wooden dowel or skip to the closed set)", close: "let the bolt go forward", strip: "take out the bolt carrier group (bolt carrier + bolt; AK: carrier and bolt together)", part: { name: "bolt carrier", L: 3.6, W: 1.2, T: 1.1 } },
+  shotgun:  { open: "action open (slide back / break open)", close: "close the action", strip: "remove the bolt or forend assembly if it comes out easily; if not, skip this group", part: { name: "bolt", L: 2.5, W: 1.0, T: 0.9 } },
+};
+const ANIM_TIP = type => `Animation parts: shoot both sides with the action OPEN (${(ANIM[type] || ANIM.pistol).open}). After the close-ups you close it for a short set, then scan the moving part on its own. Keep everything else the same.`;
+function gunRing(shots, { A, B, H, D, cx = 0, side, g, tag, elev, n, note0, group, part }) {
+  const N = 720, pts = [], cum = [0];
+  for (let i = 0; i <= N; i++) { const u = rad(180 + i * 360 / N); pts.push([cx + A * Math.cos(u), B * Math.sin(u)]); if (i) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); }
+  const at = f => { const L0 = f * cum[N]; const i = cum.findIndex(c => c >= L0); return pts[Math.max(0, i)]; };
+  for (let i = 0; i < n; i++) {
+    const E = at(i / n), T = [cx + Math.max(-A * 0.75, Math.min(A * 0.75, E[0] - cx)), 0];   // aim at the nearest part of its length
+    let dx = E[0] - T[0], dy = E[1] - T[1], m = Math.hypot(dx, dy); if (m < 1e-6) { dx = 0; dy = 1; m = 1; }
+    const h = D * Math.cos(rad(elev)), x = E[0] + dx / m * h, y = E[1] + dy / m * h, z = H / 2 + D * Math.sin(rad(elev));
+    const s = { id: side + tag + String(i + 1).padStart(2, "0"), group: group || `side ${side}: ${g}`, elev, x: +x.toFixed(3), y: +y.toFixed(3), z: +z.toFixed(3),
+      yaw: +((deg(Math.atan2(T[1] - y, T[0] - x)) + 360) % 360).toFixed(1), pitch: +deg(Math.atan2(H / 2 - z, Math.hypot(T[0] - x, T[1] - y))).toFixed(1) };
+    if (i === 0 && note0) s.note = note0;
+    if (part) s.outline = [+(2 * A).toFixed(3), +(2 * B).toFixed(3)];   // a loose part: distances are to it, not the gun
+    shots.push(s);
+  }
+}
+function gunPlan(name, type, L, Hg, anim) {
   const t = GUN_TYPES[type] || GUN_TYPES.pistol, W = Hg, H = t.T * 0.0254;   // lying flat: its height becomes the width on the table
   const big = Math.max(L, W), D = Math.max(0.22, Math.min(0.5, big * (t.long ? 0.4 : 1.2)));   // camera-to-gun distance
   const A = L / 2, B = W / 2, shots = [];
-  // even spacing along the outline (an ellipse), starting behind the gun where you calibrate
-  const N = 720, pts = [], cum = [0];
-  for (let i = 0; i <= N; i++) { const u = rad(180 + i * 360 / N); pts.push([A * Math.cos(u), B * Math.sin(u)]); if (i) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); }
-  const at = f => { const L0 = f * cum[N]; let i = cum.findIndex(c => c >= L0); return pts[Math.max(0, i)]; };
-  const ring = (side, g, tag, elev, n, note0) => {
-    for (let i = 0; i < n; i++) {
-      const E = at(i / n), T = [Math.max(-A * 0.75, Math.min(A * 0.75, E[0])), 0];   // aim at the nearest part of the gun's length
-      let dx = E[0] - T[0], dy = E[1] - T[1], m = Math.hypot(dx, dy); if (m < 1e-6) { dx = 0; dy = 1; m = 1; }
-      const h = D * Math.cos(rad(elev)), x = E[0] + dx / m * h, y = E[1] + dy / m * h, z = H / 2 + D * Math.sin(rad(elev));
-      const s = { id: side + tag + String(i + 1).padStart(2, "0"), group: `side ${side}: ${g}`, elev, x: +x.toFixed(3), y: +y.toFixed(3), z: +z.toFixed(3),
-        yaw: +((deg(Math.atan2(T[1] - y, T[0] - x)) + 360) % 360).toFixed(1), pitch: +deg(Math.atan2(H / 2 - z, Math.hypot(T[0] - x, T[1] - y))).toFixed(1) };
-      if (i === 0 && note0) s.note = note0;
-      shots.push(s);
-    }
-  };
+  const ring = (side, g, tag, elev, n, note0, o = {}) => gunRing(shots, { A, B, H, D, side, g, tag, elev, n, note0, ...o });
   const n = t.long ? [28, 28, 18] : [16, 16, 10];
   for (const side of ["A", "B"]) {
     const flip = side === "B" ? "FLIP IT NOW: roll the gun over along its length, muzzle still pointing the same way, paper not moved. " : "";
@@ -372,15 +383,31 @@ function gunPlan(name, type, L, Hg) {
     det("C09", -A * 0.05, B + c, zc + 0.06, -A * 0.05, B * 0.5, "Rear sight or optic, charging handle.");
     det("C10", A * 0.45, B + c * 0.8, zc + 0.04, A * 0.45, 0, "Handguard / front of the barrel assembly.");
   }
+  if (anim) {
+    // Moving parts for firing animations: the main set above is shot with the action OPEN (it shows the chamber,
+    // bolt face and the inside of the action); a short set with it CLOSED; then the moving part on its own.
+    const in_ = 0.0254, a = ANIM[type] || ANIM.pistol;
+    const loc = t.long ? { A: L * 0.2, cx: -L * 0.05 } : {};
+    ring("X", "closed 35°", "M", 35, 16, `CLOSE THE ACTION NOW (${a.close}). Don't move the gun otherwise.`, { ...loc, group: "action closed" });
+    ring("X", "closed 70°", "H", 70, 10, "", { ...loc, group: "action closed" });
+    const pA = (a.part.L === "slide" ? L * 0.42 : a.part.L * in_), pB = a.part.W * in_ / 2, pH = a.part.T * in_;
+    const pD = Math.max(0.15, Math.min(0.3, pA * 2.2));
+    for (const side of ["A", "B"]) {
+      const o = { A: pA, B: pB, H: pH, D: pD, part: true, group: `${a.part.name}, side ${side}` };
+      ring("P" + side, "", "L", 10, 12, side === "A" ? `NOW THE PART ON ITS OWN: ${a.strip}. Gun off the paper; lay the ${a.part.name} where the gun was, front toward the old muzzle direction.` : `Roll the ${a.part.name} over, same direction.`, o);
+      ring("P" + side, "", "M", 35, 12, "", o);
+      ring("P" + side, "", "H", 70, 8, "", o);
+    }
+  }
   return { object: { name, preset: "gun", gun_type: type, length: +L.toFixed(3), width: +W.toFixed(3), height: +H.toFixed(3), raised: true,
     calibrate: "Stand at the back of the gun and point the <b>back camera along the barrel toward the muzzle</b>, phone level." },
-    shots, checklist: [], tips: GUN_TIPS };
+    animation_parts: !!anim, shots, checklist: [], tips: anim ? [ANIM_TIP(type), ...GUN_TIPS] : GUN_TIPS };
 }
 $("g-type").onchange = () => { const t = GUN_TYPES[$("g-type").value]; $("g-l").value = t.L; $("g-h").value = t.H; if (/^(pistol|revolver|rifle|shotgun)$/.test($("g-name").value)) $("g-name").value = $("g-type").value; };
 $("b-gun").onclick = () => {
   const L = +$("g-l").value * 0.0254, H = +$("g-h").value * 0.0254;
   if (!(L > 0 && H > 0)) return toast("Enter the gun's length and height");
-  setPlan(gunPlan(($("g-name").value || "gun").replace(/[^\w-]+/g, "_"), $("g-type").value, L, H)); setupScreen();
+  setPlan(gunPlan(($("g-name").value || "gun").replace(/[^\w-]+/g, "_"), $("g-type").value, L, H, $("g-anim").checked)); setupScreen();
 };
 $("b-resume").onclick = () => { setupScreen(); };
 $("b-forget").onclick = () => { localStorage.removeItem("scanguide"); $("c-resume").style.display = "none"; };
@@ -661,7 +688,7 @@ const fmtLen = m => m < 1 ? `${Math.round(m * 100)} cm` : `${m.toFixed(1)} m`;
 function shotGeom(s) {
   const ang = (deg(Math.atan2(s.y, s.x)) + 360) % 360;          // clockwise from the front
   const dist = Math.hypot(s.x, s.y);
-  const o = S.plan.object || {}, hx = (o.length || 0) / 2, hy = (o.width || 0) / 2;
+  const o = S.plan.object || {}, hx = (s.outline ? s.outline[0] : o.length || 0) / 2, hy = (s.outline ? s.outline[1] : o.width || 0) / 2;
   const gap = Math.hypot(Math.max(Math.abs(s.x) - hx, 0), Math.max(Math.abs(s.y) - hy, 0));   // to the object's outline
   const inside = Math.abs(s.x) < hx && Math.abs(s.y) < hy;
   return { ang, dist, gap, inside };
