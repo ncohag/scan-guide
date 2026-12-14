@@ -74,6 +74,17 @@ label.chk{display:flex;align-items:center;gap:8px}
     </div>
     <button class="pri" id="b-quick" style="width:100%">Make plan</button>
   </div>
+  <div class="card">
+    <h2>Gun</h2>
+    <p class="small dim">For a firearm lying flat: three rings (10°, 35°, 70°) on each side, flip it over, then close-ups of the muzzle, sights, grip and action. About 90 shots for a handgun, 150+ for a long gun.</p>
+    <div class="grid2 small" style="margin:8px 0">
+      <label>Name<br><input id="g-name" value="pistol" style="width:100%;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0e1114;color:var(--text)"></label>
+      <label>Type<br><select id="g-type" style="width:100%;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0e1114;color:var(--text)"><option value="pistol">Pistol</option><option value="revolver">Revolver</option><option value="rifle">Rifle / carbine</option><option value="shotgun">Shotgun</option></select></label>
+      <label>Length (muzzle to back), in<br><input id="g-l" type="number" inputmode="decimal" value="8" style="width:100%;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0e1114;color:var(--text)"></label>
+      <label>Height (sights to grip bottom), in<br><input id="g-h" type="number" inputmode="decimal" value="5.5" style="width:100%;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#0e1114;color:var(--text)"></label>
+    </div>
+    <button class="pri" id="b-gun" style="width:100%">Make gun plan</button>
+  </div>
   <div class="card" id="c-resume" style="display:none">
     <h2>Resume</h2>
     <p class="small dim" id="t-resume"></p>
@@ -302,6 +313,75 @@ $("b-quick").onclick = () => {
   p.object.raised = $("q-table").checked;
   setPlan(p); setupScreen();
 };
+// ---------------------------------------------------------------- gun preset
+// The gun lies flat on a patterned sheet (newspaper or the scan mat): front (0°) = muzzle direction.
+// Each side gets three loops that follow the gun's outline at 10°, 35° and 70° above the table, then it is
+// rolled over (muzzle still the same way) and shot again, then close-ups. Pistol ~90 shots, long gun ~160.
+const GUN_TYPES = {
+  pistol:   { L: 8,  H: 5.5, T: 1.3, long: false },
+  revolver: { L: 9,  H: 5.5, T: 1.6, long: false },
+  rifle:    { L: 36, H: 8,   T: 2.6, long: true },
+  shotgun:  { L: 42, H: 7,   T: 2.6, long: true },
+};
+const GUN_TIPS = [
+  "Unload it and check it twice. Pick one configuration (magazine in or out, stock folded or not, action closed) and keep it for the whole set, both sides.",
+  "Lay it on newspaper or another busy pattern (or the scan mat), in open shade or under overcast sky: no direct sun.",
+  "Shiny or blued metal: shade it, angle away from bright windows, and if glare stays, a light coat of vanishing scan spray (it sublimates in a few hours; test a hidden spot first).",
+  "Keep the light the same for the whole set, and keep the gun filling most of the frame. (In the Camera app: press and hold on the gun for AE/AF Lock.)",
+  "Don't touch or nudge it between shots. Flip only once: roll it over along its length so the muzzle still points the same way, and keep the paper still.",
+];
+function gunPlan(name, type, L, Hg) {
+  const t = GUN_TYPES[type] || GUN_TYPES.pistol, W = Hg, H = t.T * 0.0254;   // lying flat: its height becomes the width on the table
+  const big = Math.max(L, W), D = Math.max(0.22, Math.min(0.5, big * (t.long ? 0.4 : 1.2)));   // camera-to-gun distance
+  const A = L / 2, B = W / 2, shots = [];
+  // even spacing along the outline (an ellipse), starting behind the gun where you calibrate
+  const N = 720, pts = [], cum = [0];
+  for (let i = 0; i <= N; i++) { const u = rad(180 + i * 360 / N); pts.push([A * Math.cos(u), B * Math.sin(u)]); if (i) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); }
+  const at = f => { const L0 = f * cum[N]; let i = cum.findIndex(c => c >= L0); return pts[Math.max(0, i)]; };
+  const ring = (side, g, tag, elev, n, note0) => {
+    for (let i = 0; i < n; i++) {
+      const E = at(i / n), T = [Math.max(-A * 0.75, Math.min(A * 0.75, E[0])), 0];   // aim at the nearest part of the gun's length
+      let dx = E[0] - T[0], dy = E[1] - T[1], m = Math.hypot(dx, dy); if (m < 1e-6) { dx = 0; dy = 1; m = 1; }
+      const h = D * Math.cos(rad(elev)), x = E[0] + dx / m * h, y = E[1] + dy / m * h, z = H / 2 + D * Math.sin(rad(elev));
+      const s = { id: side + tag + String(i + 1).padStart(2, "0"), group: `side ${side}: ${g}`, elev, x: +x.toFixed(3), y: +y.toFixed(3), z: +z.toFixed(3),
+        yaw: +((deg(Math.atan2(T[1] - y, T[0] - x)) + 360) % 360).toFixed(1), pitch: +deg(Math.atan2(H / 2 - z, Math.hypot(T[0] - x, T[1] - y))).toFixed(1) };
+      if (i === 0 && note0) s.note = note0;
+      shots.push(s);
+    }
+  };
+  const n = t.long ? [28, 28, 18] : [16, 16, 10];
+  for (const side of ["A", "B"]) {
+    const flip = side === "B" ? "FLIP IT NOW: roll the gun over along its length, muzzle still pointing the same way, paper not moved. " : "";
+    ring(side, "low 10°", "L", 10, n[0], flip + "Phone just above the table, nearly level with the gun.");
+    ring(side, "mid 35°", "M", 35, n[1], "Raise the phone: about 35° down onto the gun.");
+    ring(side, "high 70°", "H", 70, n[2], "Nearly overhead: about 70° down, gun filling the frame.");
+  }
+  const c = Math.max(0.12, D * 0.6), zc = H / 2 + 0.03;
+  const det = (id, x, y, z, tx, ty, note) => shots.push({ id, group: "close-ups", x: +x.toFixed(3), y: +y.toFixed(3), z: +z.toFixed(3),
+    yaw: +((deg(Math.atan2(ty - y, tx - x)) + 360) % 360).toFixed(1), pitch: +deg(Math.atan2(H / 2 - z, Math.hypot(tx - x, ty - y))).toFixed(1), note });
+  det("C01", A + c, 0, zc, A, 0, "Muzzle head-on: the bore and the crown.");
+  det("C02", A + c * 0.7, B * 0.6, zc + 0.05, A * 0.9, 0, "Muzzle from the side and above: front sight / barrel end.");
+  det("C03", -A - c, 0, zc, -A, 0, t.long ? "Butt plate / stock end head-on." : "Back of the slide or frame head-on: rear sight, hammer.");
+  det("C04", A * 0.2, B + c, zc + 0.04, A * 0.2, B * 0.6, "Sights and top of the gun along its top edge.");
+  det("C05", -A * (t.long ? 0.2 : 0.4), -B - c, zc + 0.02, -A * (t.long ? 0.2 : 0.4), -B * 0.6, t.long ? "Grip and trigger guard, the opening in the guard." : "Grip, bottom of the grip / magazine well.");
+  det("C06", 0, 0, H / 2 + c, 0, -0.001, type === "revolver" ? "Cylinder from above: flutes and chambers." : "Action / ejection port from above.");
+  det("C07", -A * 0.1, -B - c * 0.8, zc + 0.08, -A * 0.1, 0, "Trigger and guard from the other angle.");
+  if (type === "revolver") det("C08", A * 0.1, B * 0.2 + c, zc + 0.02, A * 0.1, 0, "Cylinder face / gap between cylinder and barrel.");
+  if (t.long) {
+    det("C08", A * 0.1, -B - c, zc + 0.04, A * 0.1, -B * 0.4, "Magazine well / magazine.");
+    det("C09", -A * 0.05, B + c, zc + 0.06, -A * 0.05, B * 0.5, "Rear sight or optic, charging handle.");
+    det("C10", A * 0.45, B + c * 0.8, zc + 0.04, A * 0.45, 0, "Handguard / front of the barrel assembly.");
+  }
+  return { object: { name, preset: "gun", gun_type: type, length: +L.toFixed(3), width: +W.toFixed(3), height: +H.toFixed(3), raised: true,
+    calibrate: "Stand at the back of the gun and point the <b>back camera along the barrel toward the muzzle</b>, phone level." },
+    shots, checklist: [], tips: GUN_TIPS };
+}
+$("g-type").onchange = () => { const t = GUN_TYPES[$("g-type").value]; $("g-l").value = t.L; $("g-h").value = t.H; if (/^(pistol|revolver|rifle|shotgun)$/.test($("g-name").value)) $("g-name").value = $("g-type").value; };
+$("b-gun").onclick = () => {
+  const L = +$("g-l").value * 0.0254, H = +$("g-h").value * 0.0254;
+  if (!(L > 0 && H > 0)) return toast("Enter the gun's length and height");
+  setPlan(gunPlan(($("g-name").value || "gun").replace(/[^\w-]+/g, "_"), $("g-type").value, L, H)); setupScreen();
+};
 $("b-resume").onclick = () => { setupScreen(); };
 $("b-forget").onclick = () => { localStorage.removeItem("scanguide"); $("c-resume").style.display = "none"; };
 
@@ -309,8 +389,9 @@ function setupScreen() {
   const o = S.plan.object || {};
   $("t-name").textContent = o.name || "Plan";
   const counts = {}; for (const s of S.plan.shots) counts[s.group || "shots"] = (counts[s.group || "shots"] || 0) + 1;
-  $("t-summary").innerHTML = `${S.plan.shots.length} shots` + (o.length ? ` · object ${o.length} × ${o.width} × ${o.height} m` : "") +
-    (S.plan.checklist && S.plan.checklist.length ? `<br>${S.plan.checklist.length}-item detail checklist (in the shot list file)` : "");
+  $("t-summary").innerHTML = `${S.plan.shots.length} shots` + (o.preset === "gun" ? ` · ${o.gun_type || "gun"} ${Math.round(o.length / 0.0254 * 10) / 10} × ${Math.round(o.width / 0.0254 * 10) / 10} in` : o.length ? ` · object ${o.length} × ${o.width} × ${o.height} m` : "") +
+    (S.plan.checklist && S.plan.checklist.length ? `<br>${S.plan.checklist.length}-item detail checklist (in the shot list file)` : "") +
+    (S.plan.tips && S.plan.tips.length ? `<ul style="margin:8px 0 0;padding-left:18px">${S.plan.tips.map(t => `<li>${t}</li>`).join("")}</ul>` : "");
   $("groups").innerHTML = Object.keys(counts).map(g => `<label class="chk"><input type="checkbox" data-g="${g}" ${S.groups[g] ? "checked" : ""}> ${g} <span class="dim">(${counts[g]})</span></label>`).join("");
   $("groups").querySelectorAll("input").forEach(c => c.onchange = () => { S.groups[c.dataset.g] = c.checked; refreshShots(); save(); });
   document.querySelectorAll('input[name=ref]').forEach(r => r.checked = r.value === (S.ref || "none"));
@@ -523,9 +604,9 @@ function calSetup() {
   $("b-locate").style.display = r === "anchor" ? "" : "none";
   $("b-setfront").textContent = r === "none" ? "This is the front" : "Start shooting";
   $("cal-text").innerHTML = r === "turntable" ? "Object in the middle of the <b>turntable</b>, plain background behind it. Put the phone on a tripod a little above the platter, aimed at the object, with several platter tags in view." :
-    r === "mat" ? "Put the object in the middle of the <b>scan mat</b>, FRONT arrow pointing the way it faces. Point the camera at the mat: the tags light up green." :
+    r === "mat" ? "Put the object in the middle of the <b>scan mat</b>, FRONT arrow pointing the way it faces (a gun: the muzzle). Point the camera at the mat: the tags light up green." :
     r === "anchor" ? "Lay the <b>anchor tag</b> flat on the ground in front of the object, arrow pointing the way the object faces. Then, with the tag in view, put the crosshair on the middle of the object's base and tap <b>Locate object</b>." :
-    "Stand behind the object and point the <b>back camera along its front direction</b>: for a cannon, sight along the barrel toward the muzzle, phone level.";
+    ((S.plan && S.plan.object && S.plan.object.calibrate) || "Stand behind the object and point the <b>back camera along its front direction</b>: for a cannon, sight along the barrel toward the muzzle, phone level.");
   attachCam("cam2");
 }
 function calLoop() {
@@ -566,6 +647,8 @@ $("b-skipcal").onclick = () => { S.front = null; goShoot(); };
 
 // ---------------------------------------------------------------- shoot
 function heightWord(z) {
+  if (arguments[1] && arguments[1].elev != null) { const e = arguments[1].elev;
+    return e <= 15 ? `just above the table, about ${e}° down (nearly level)` : e <= 50 ? `raised, looking about ${e}° down` : `almost overhead, about ${e}° down`; }
   const o = (S.plan && S.plan.object) || {}, H = o.height || 1;
   if (o.raised || H < 0.8) {                                   // describe relative to the object itself
     const r = z / H;
@@ -595,6 +678,7 @@ function startNearMe(ang) {
     const list = S.shots.filter(t => (t.group || "shots") === g);
     let k = 0, best = 1e9;
     list.forEach((t, i) => { const d = Math.abs(wrap(shotGeom(t).ang - ang)); if (!S.done[shotKey(t)] && d < best) { best = d; k = i; } });
+    if (((S.plan || {}).object || {}).preset === "gun") k = Math.max(0, list.findIndex(t => !S.done[shotKey(t)]));   // keep the flip note first
     out.push(...list.slice(k), ...list.slice(0, k));
     ang = out.length ? shotGeom(out[out.length - 1]).ang : ang;
   }
@@ -611,7 +695,7 @@ function render() {
   const where = g.inside ? `under / over the object, ${fmtLen(g.dist)} from its centre` :
     `${fmtLen(g.gap)} out from the object, ${sideWord(g.ang)}`;
   const o = S.plan.object || {};
-  $("t-stand").innerHTML = `${where} <span class="dim">(${Math.round(g.ang)}° clockwise from the front)</span><br>Phone ${heightWord(s.z)}` +
+  $("t-stand").innerHTML = `${where} <span class="dim">(${Math.round(g.ang)}° clockwise from the front)</span><br>Phone ${heightWord(s.z, s)}` +
     (o.raised || (o.height || 1) < 0.8 ? "" : ` <span class="dim">(${s.z.toFixed(2)} m)</span>`);
   $("t-note").textContent = (s.note || "") + (S.done[shotKey(s)] ? "  ✓ taken" : "");
   $("b-shoot").textContent = S.done[shotKey(s)] ? "Retake" : "Take shot";
